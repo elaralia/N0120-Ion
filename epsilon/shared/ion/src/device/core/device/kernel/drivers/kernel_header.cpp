@@ -1,3 +1,4 @@
+#include <config/port_board.h>
 #include <shared/drivers/kernel_header.h>
 
 /* The userland reads this header through Board::kernelHeader() to obtain the
@@ -20,7 +21,13 @@ namespace Device {
 constexpr KernelHeader::KernelHeader()
     : m_header(Magic),
       m_softwareVersion{SOFTWARE_VERSION},
+#if N0120_PORT_FAKE_BOARD
+      /* Size-measurement build with invented pins: mark it so that
+       * tools/n0120/check-kernel.py refuses it. */
+      m_commitHash{"FAKEBRD"},
+#else
       m_commitHash{COMMIT_HASH},
+#endif
       m_footer(Magic) {}
 
 /* Declared extern first so that the constexpr definition keeps external

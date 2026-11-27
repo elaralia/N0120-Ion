@@ -36,4 +36,7 @@ ISR InitialisationVector[INITIALISATION_VECTOR_SIZE]
         [14] = pendsv_handler,          // PendSV
         [15] = systick_handler,         // SysTick
         [16 ...(INITIALISATION_VECTOR_SIZE - 1)] = default_irq_handler,
+        /* IRQ 115 (SWPMI1, unused by the calculator) is the kernel's
+         * software-triggered deferred-work interrupt: see drivers/nvic.h. */
+        [16 + 115] = deferred_irq_handler,
 };

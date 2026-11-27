@@ -6,8 +6,10 @@ kernel for the N0120 (STM32H725). It is included from
 
 - `port.kernel.mak`: sources, linker scripts and include paths of the
   `kernel` goal (`make -C epsilon PLATFORM=n0120 kernel.A.elf`)
-- `device/kernel/`: reset path, vector table, SVC dispatch, userland
-  launch, fault capture
+- `device/kernel/`: reset path, vector table, SVC dispatch and table,
+  every driver, userland launch, fault capture
+- `device/include/n0120/config/port_board.h`: pins and other board facts;
+  each driver stays inert until its section is marked `Configured`
 - `device/shared-core/regs/`: generated STM32H725 register classes
   (`tools/n0120/gen-registers.sh`)
 

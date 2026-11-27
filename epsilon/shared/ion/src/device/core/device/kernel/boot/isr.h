@@ -17,12 +17,15 @@ void bus_fault_handler(void);
 void usage_fault_handler(void);
 void default_irq_handler(void);
 
-/* Weak: a driver overrides one just by defining it (e.g. Timing defines
- * systick_handler). Until then they record a fault and halt. */
+/* Weak defaults in debug.cpp (record a fault and halt). */
 void nmi_handler(void);
 void debug_monitor_handler(void);
-void pendsv_handler(void);
-void systick_handler(void);
+
+void pendsv_handler(void);   // circuit breaker, drivers/circuit_breaker_as.S
+void systick_handler(void);  // time base, drivers/timing.cpp
+
+/* Deferred-work software interrupt (drivers/events.cpp, NVIC::DeferredIRQn). */
+void deferred_irq_handler(void);
 
 #ifdef __cplusplus
 }

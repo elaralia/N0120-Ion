@@ -77,6 +77,8 @@ def main():
           "KernelHeader magics 0xDEC00DF0 at +0x08")
     check(b"\0" in version, f"software version '{version_string(version)}'")
     check(b"\0" in commit, f"commit '{version_string(commit)}'")
+    check(version_string(commit) != "FAKEBRD",
+          "not a fake-board size build (N0120_PORT_FAKE_BOARD=1 must never be flashed)")
 
     msp, reset = struct.unpack("<II", image[0x20:0x28])
     end = origin + KERNEL_LENGTH

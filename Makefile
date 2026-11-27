@@ -17,7 +17,7 @@ SLOT_ORIGIN_B := 0x90400000
 USERLAND_ORIGIN_A := 0x90010000
 USERLAND_ORIGIN_B := 0x90410000
 
-.PHONY: help setup kernel userland all check size flash-kernel flash-userland \
+.PHONY: help setup kernel kernel-fakeboard userland all check size flash-kernel flash-userland \
         dfu-list openocd gdb backup snapshot octospi-write regs reference clean
 
 help:
@@ -29,6 +29,7 @@ help:
 	@echo "  make all              kernel + userland"
 	@echo "  make check            sanity-check kernel layout (+ matching userland)"
 	@echo "  make size             section sizes of the kernel"
+	@echo "  make kernel-fakeboard size of a kernel with every driver enabled (never flash it)"
 	@echo
 	@echo "  make dfu-list         list calculators in DFU mode"
 	@echo "  make flash-kernel     write kernel.SLOT.dfu over USB DFU (bootloader)"
@@ -57,6 +58,13 @@ USERLAND_GOALS := $(foreach s,A B,userland.$s.elf userland.$s.dfu)
 # so that kernel and userland never race on shared generated files.
 kernel: | $(PYTHON)
 	+$(EPSILON_MAKE) $(KERNEL_GOALS)
+
+# Invented pins, every driver enabled: only to check the kernel still fits in
+# 64 KiB / its RAM. Separate output tree so it can never be flashed by mistake.
+kernel-fakeboard: | $(PYTHON)
+	+$(EPSILON_MAKE) OUTPUT_ROOT=output-fakeboard N0120_PORT_FAKE_BOARD=1 kernel.A.elf
+	arm-none-eabi-size -A -x $(EPSILON_DIR)/output-fakeboard/$(BUILD)/n0120/kernel/kernel.A.elf
+	-$(PYTHON) tools/n0120/check-kernel.py $(EPSILON_DIR)/output-fakeboard/$(BUILD)/n0120/kernel/kernel.A.elf
 
 userland: | $(PYTHON)
 	+$(EPSILON_MAKE) $(USERLAND_GOALS)

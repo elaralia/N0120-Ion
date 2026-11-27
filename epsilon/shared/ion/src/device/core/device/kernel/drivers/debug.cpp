@@ -63,7 +63,7 @@ __attribute__((used, noreturn)) void kernel_fault(uint32_t* frame,
 
 /* r0 <- active stack pointer (bit 2 of EXC_RETURN), r1 <- EXC_RETURN. */
 #define FAULT_ENTRY(name, kind)                       \
-  __attribute__((naked)) void name(void) {            \
+  __attribute__((naked)) void name(void) {    \
     asm volatile(                                     \
         "tst lr, #4\n"                                \
         "ite eq\n"                                    \
@@ -83,8 +83,10 @@ FAULT_ENTRY(default_irq_handler, 255)
 #define WEAK_FAULT_ENTRY(name, kind) __attribute__((weak)) FAULT_ENTRY(name, kind)
 WEAK_FAULT_ENTRY(nmi_handler, 2)
 WEAK_FAULT_ENTRY(debug_monitor_handler, 12)
-WEAK_FAULT_ENTRY(pendsv_handler, 14)
-WEAK_FAULT_ENTRY(systick_handler, 15)
+/* pendsv_handler (circuit_breaker_as.S) and systick_handler (timing.cpp)
+ * have real implementations. Do not add weak defaults for them here: a weak
+ * LTO definition overridden by the assembly one crashes GCC 13's IPA ICF
+ * pass ("during IPA pass: icf ... Segmentation fault"). */
 
 void abort(void) {
   Debug::panic();

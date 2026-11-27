@@ -18,6 +18,7 @@ define n0120-help
   echo n0120-fault           decode the last fault recorded by the kernel\n
   echo n0120-svc-report      SVCs the userland called that are still stubs\n
   echo n0120-launch          why the userland was / was not started\n
+  echo n0120-status          clocks, flash writes, circuit breaker, events\n
   echo n0120-userland-syms   load userland.A.elf symbols (slot A)\n
   echo n0120-regs            load STM32H725 register helpers (showRCC_CR, ...)\n
 end
@@ -135,6 +136,25 @@ define n0120-launch
 end
 document n0120-launch
 Show whether the kernel started the userland, or why it refused.
+end
+
+define n0120-status
+  echo --- clocks (how the core frequency was found)\n
+  p 'Ion::Device::Clocks::g_clockSource'
+  printf "core %u Hz, hclk %u Hz, apb1 %u Hz, measured %u Hz, inferred HSE %u Hz\n", 'Ion::Device::Clocks::g_coreHz', 'Ion::Device::Clocks::g_hclkHz', 'Ion::Device::Clocks::g_apb1Hz', 'Ion::Device::Clocks::g_measuredCoreHz', 'Ion::Device::Clocks::g_hseHz'
+  echo --- external flash: last erase/program outcome\n
+  p 'Ion::Device::Flash::g_lastStatus'
+  echo --- circuit breaker\n
+  p 'Ion::Device::CircuitBreaker::s_status'
+  p 'Ion::Device::CircuitBreaker::s_locks'
+  echo --- events / stall detection\n
+  p 'Ion::Device::Events::s_stalling'
+  p 'Ion::Device::Events::s_waitingForEvent'
+end
+document n0120-status
+Print the kernel's diagnostic globals: clock source and frequencies, the
+last external-flash operation result, circuit-breaker state and whether the
+userland is considered stalling.
 end
 
 define n0120-userland-syms

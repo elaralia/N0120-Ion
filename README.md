@@ -13,16 +13,19 @@ ABI, so the stock Epsilon 26 userland runs on top of it.
 
 ## Status
 
+Nothing here has run on an N0120 yet. Everything below builds, links into
+the 64 KiB kernel slot, and passes `make check`.
+
 | Piece | State |
 |---|---|
-| Epsilon 26 (`version-26`, 26.1.0) imported under `epsilon/` | ✅ git subtree, one-line build hook |
-| Userland `userland.A/B.elf/.dfu` | ✅ builds unmodified |
-| Kernel image layout (slot prefix, `KernelHeader`, vector table, 64 KiB fill) | ✅ builds, checked by `make check` |
-| Reset path: own stack, `.data/.bss`, VTOR relocation, FPU, fault handlers | ✅ written, **not yet run on hardware** |
-| SVC dispatcher (r0–r3/s0–s15 in, r0/r1/s0 out, number-checked table) | ✅ written, **not yet run on hardware** |
-| Userland launch (header + version check, unprivileged thread mode on PSP) | ✅ written, **not yet run on hardware** |
-| SVCs implemented | CRC32 ×2 and clearance level. The other 57 are stubs that log the call and return 0 |
-| Drivers (timing, keyboard, display, LED, battery, USB, flash, power…) | ⏳ to port, see [PORTING.md](PORTING.md) |
+| Epsilon 26 (`version-26`, 26.1.0) under `epsilon/` | ✅ git subtree, one build hook |
+| Userland `userland.A/B` | ✅ builds unmodified |
+| Kernel image layout, reset path, TCMs, fault capture | ✅ written |
+| SVC dispatcher + all 57 used SVCs, signatures checked against the userland stubs at compile time | ✅ written |
+| Board-independent drivers: clocks, timing, events and preemption, circuit breaker, external-flash erase/program, USB core, RNG, reset cause, serial number, flags, authentication | ✅ written |
+| Board-dependent drivers: keyboard, display (DCS over FMC), backlight, LED, battery ADC, VBUS, standby wake-up | ✅ written, **inert until their pins are filled in** in `config/port_board.h` |
+| Pins / panel controller of the N0120 | ⏳ need `make snapshot` + probing, see [PORTING.md](PORTING.md) §5 |
+| Low-power Stop-mode suspend, MPU, timer PWM for the LED | ⏳ simplified for now (PORTING.md §4) |
 | OpenOCD + GDB for Raspberry Pi Debug Probe / Pi GPIO / Pi 5 | ✅ configs parse; not run against a device |
 
 ## Quick start
@@ -31,6 +34,7 @@ ABI, so the stock Epsilon 26 userland runs on top of it.
 make setup        # arm-none-eabi-gcc, OpenOCD, gdb-multiarch, dfu-util, Python venv
 make -j8 all      # kernel.A/B + userland.A/B (.elf .bin .dfu)
 make check        # verify kernel layout + kernel/userland version match
+make kernel-fakeboard   # size with every driver enabled (never flash it)
 ```
 
 Outputs are in `epsilon/epsilon/output/release/n0120/`, or `.../debug/...`
@@ -63,10 +67,12 @@ epsilon/                              Epsilon 26, imported with git subtree (ups
     port.kernel.mak                   kernel source list / linker scripts
     device/kernel/
       boot/       rt0.cpp (reset), isr_stm32h.c (vector table)
-      drivers/    svcall_handler_as.S, svcall_table.cpp, userland.cpp,
-                  debug.cpp (faults), cortex.cpp, kernel_header.cpp, libc.c
+      drivers/    svcall_table.cpp (all 60 SVCs), one file per driver
+                  (keyboard, display, events, circuit_breaker, external_flash,
+                  usb, battery, led, backlight, power, clocks, timing, system)
       flash/      kernel_A.ld, kernel_B.ld, kernel_shared.ld
       main.cpp    driver bring-up, then userland launch
+    device/include/n0120/config/port_board.h   ← ALL board-specific values
     device/shared-core/regs/          STM32H725 register classes (generated from ST's SVD)
 tools/n0120/
   openocd.sh, gdb.sh                  debug launchers

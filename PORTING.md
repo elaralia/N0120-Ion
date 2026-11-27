@@ -1,7 +1,7 @@
 # Porting the Ion kernel to the N0120
 
-This is the working guide for the port: what the calculator expects, what is
-already in place, and the order in which to bring up the rest.
+This is the working guide for the port: what the calculator expects, what the
+kernel implements, and how to fill in the board-specific parts.
 
 Source of truth for every number below: the public Epsilon 26 headers in
 `epsilon/shared/ion/src/device/`, mainly `include/n0120/config/board.h`,
@@ -51,6 +51,16 @@ RAM (AXI SRAM `0x24000000`–`0x2403FFFF`):
 | … `0x2403FFFB` | kernel `.data` / `.bss` (about 2.4 KiB left) |
 | `0x2403FFFC` | stack-protector canary |
 
+Tightly coupled memories, which the userland doesn't use:
+
+| Range | Owner |
+|---|---|
+| ITCM `0x00000400`… | `.itcm_text`: the external-flash erase/program routine (must run while that flash is unreadable) |
+| DTCM `0x20000000`… | `.dtcm_bss`: circuit-breaker snapshots, flash page buffer, spinner background (~1.7 KiB) |
+
+The TCM sizes assume the option bytes that give the 256 KiB AXI SRAM
+`board.h` describes (ITCM ≥ 64 KiB, DTCM 128 KiB fixed on the STM32H725).
+
 Assumptions to check against **your** bootloader. They follow from the
 public headers, but the bootloader source isn't public:
 
@@ -80,72 +90,129 @@ is a `noinline` AAPCS function containing `svc #N`. The kernel side
    32-bit, 64-bit and float returns. Struct returns go through a pointer in
    `r0` (`SVC_RETURNING_STASH_ADDRESS_IN_R0`) and need nothing special.
 
-To implement an SVC, write the function, put it in its row of
-`drivers/svcall_table.cpp`, and add the file to `port.kernel.mak`. A
-`static_assert` keeps the rows in SVC-number order. Every row still set to
-`UNIMPLEMENTED` returns 0, counts its calls, and halts once in the debugger
-(`n0120-svc-report` lists them).
+`drivers/svcall_table.cpp` lists all 60 rows with the handler **and the
+stub's C++ type**. A `static_assert` checks every handler against that
+type and another checks the row order, so an ABI mismatch is a compile
+error. All 57 used SVCs are implemented; numbers 25, 40 and 41 are unused
+upstream and go to `svc_unimplemented`. That stub counts its calls, which
+`n0120-svc-report` lists.
 
-> TODO before trusting third-party userlands: validate userland pointers
-> (display buffers, text buffers, flash write sources) and set the MPU
-> before dropping privileges (`drivers/userland.cpp`).
+Pointers coming from the userland are validated (`drivers/userland_memory.h`):
+- **writable** means userland RAM (`0x24000000`, ~252 KiB);
+- **readable** also includes the memory-mapped external flash.
 
-## 4. Porting roadmap
+Not done yet: configuring the MPU before dropping privileges
+(`drivers/userland.cpp`). Without it, unprivileged code can still poke
+peripheral registers directly. The userland's own USB stack relies on
+that.
 
-Recommended order. Each step gives visible progress on the next. "Stub
-file" is the userland side, in `epsilon/shared/ion/src/device/userland/drivers/`.
+## 4. What is implemented
 
-| # | Area | SVCs | Stub file | Hardware hints |
-|---|---|---|---|---|
-| 0 | **Boot to userland** | none | | Already written. First hardware milestone: `n0120-reset-kernel`, step to `Userland::launch`, check `n0120-launch` says `Launched` |
-| 1 | Timing | `TIMING_MILLIS/MSLEEP/USLEEP` | `timing.cpp` | SysTick 1 kHz (define `systick_handler`); core clock from `make snapshot` (RCC PLL1) |
-| 2 | Keyboard + events | `KEYBOARD_SCAN/POP_STATE`, `EVENTS_*` | `keyboard.cpp`, `events.cpp` | Row/column matrix on GPIOs: the snapshot's MODER/PUPDR show which pins are outputs and which are pulled-up inputs. Event logic: `shared/ion/src/shared/events*.cpp`, `keyboard_queue.cpp` |
-| 3 | Display | `DISPLAY_*` | `display.cpp` | LCD on FMC (snapshot: FMC BCR1/BTR1 + GPIO AF12 pins). The bootloader has already initialised the panel, so `pushRect` is pixel writes to the FMC data address |
-| 4 | Backlight, LED | `BACKLIGHT_*`, `LED_*` | `backlight.cpp`, `led.cpp` | Timer PWM / GPIO, from the snapshot |
-| 5 | Battery, USB plug | `BATTERY_*`, `USB_IS_PLUGGED` | `battery.cpp`, `usb_svcall.cpp` | ADC (snapshot ADC1/ADC3), VBUS sense GPIO |
-| 6 | Serial, PCB, FCC, random | `SERIAL_NUMBER_COPY`, `PCB_VERSION`, `FCC_ID`, `RANDOM` | | Unique ID `0x1FF1E800`, OTP/pseudo-OTP, RNG peripheral |
-| 7 | USB DFU | `USB_*_DFU`, `USB_SHOULD_INTERRUPT` | `usb.cpp` | OTG_HS; the device stack is public: `shared/ion/src/device/shared/usb/` |
-| 8 | External flash write | `FLASH_*_WITH_INTERRUPTIONS` | `flash_write_with_interruptions.cpp` | OCTOSPI indirect mode, run from RAM while XIP is off. Needed for Python scripts/storage persistence |
-| 9 | Power | `POWER_*`, `RESET_*` | `power.cpp`, `reset_svcall.cpp` | Stop/standby, wake-up on ON/OFF key; `Cortex::resetCore()` exists |
-| 10 | Circuit breaker, board, misc | `CIRCUIT_BREAKER_*`, `BOARD_*`, `COMPILATION_FLAGS`, `BOOTLOADER_CRC32` | | Software. The circuit breaker is the HOME/OnOff interrupt used to stop Python scripts |
+The kernel replicates the stock Ion kernel's behaviour as far as the
+public sources describe it. Board-independent parts work as written;
+board-dependent parts are **inert until configured** (next section).
 
-Reference material:
+| Area | Files | How | Board data needed |
+|---|---|---|---|
+| Boot, faults | `boot/`, `debug.cpp`, `cortex.cpp` | own stack, `.data/.bss`, TCMs, VTOR, FPU, fault capture | none |
+| Clocks | `clocks.cpp` | frequencies from RCC; if the PLL runs from an unknown HSE, measured against HSI with LPTIM1 and the crystal rounded to 1 MHz | optional `Clocks::HSEFrequency` |
+| Timing | `timing.cpp` | SysTick 1 kHz `millis`; `msleep` = WFI; `usleep` = DWT cycle counter | none |
+| Keyboard | `keyboard.cpp` | 9×6 matrix polled every 5 ms from SysTick, 2-scan debounce, into upstream's `Keyboard::Queue` | row and column pins, polarity, optional dedicated ON/OFF pin |
+| Events | `events.cpp` + upstream `shared/events*.cpp` | upstream's event logic (repeat, shift/alpha, long press, layout tables) plus device hooks: USB/charge platform events, WFI waiting | none |
+| Stall & preemption | `events.cpp` | userland "stalling" after 500 ms without `getEvent`; Home / Back / ON/OFF / any key then load circuit-breaker checkpoints; spinner every 100 ms | none |
+| Circuit breaker | `circuit_breaker.cpp`, `circuit_breaker_as.S` | PendSV context switch: saves/restores r4–r11, s16–s31, PSP and a 256-byte stack snapshot per checkpoint (Home, Back, AnyKey) | none |
+| Display | `display.cpp`, `display_panel_dcs_fmc.cpp` | clipping, pointer checks, POST pattern, spinner; backend = MIPI DCS over 8080 on FMC (`2A/2B/2C/2E`, TE line) | **controller and bus** (see below), TE pin |
+| Backlight | `backlight.cpp` | GPIO on/off, or 1-wire pulse-count dimming (N0110's RT9365 scheme) | pin, mode, levels |
+| LED | `led.cpp` | RGB on 3 GPIOs, 16-level software PWM and blinking in SysTick; stock rules (lock for exam mode, NumWorks clearance only, plug/charge colours) | 3 pins, polarity |
+| Battery | `battery.cpp` | ADC1/2 (16-bit, PCSEL, BOOST) or ADC3 (12-bit) single conversion, calibration, 8-sample average; 6-level charge with hysteresis | ADC instance + channel, divider ratio, charging pin |
+| USB | `usb.cpp` | OTG_HS + embedded FS PHY: USB33 detector, HSI48 + CRS, PA11/PA12 AF10, core reset, device mode, RX FIFO; plug = VBUS pin; DFU hooks | confirm VBUS pin (PA9 assumed) |
+| External flash | `external_flash.cpp` | erase (4K/32K/64K, 3- or 4-byte opcodes) and page program from ITCM, interrupts masked; mirrors the bootloader's SPI/QPI setup; refuses writes into the running image; restores XIP; invalidates caches | none (octal/DTR modes refused) |
+| Power | `power.cpp` | suspend: display sleep + backlight off, WFI until ON/OFF; standby: WKUP pin, PDDS, reset on wake | wake-up pin index |
+| System | `system.cpp`, `authentication.cpp` | RNG (HSI48), reset cause (RCC_RSR), serial number (UID, upstream base64), FCC ID, PCB version, compilation flags, bootloader CRC32, clearance levels | FCC ID / PCB version constants |
 
-* `make reference` fetches **Epsilon 18**, the last public kernel. It
-  targets the N0110 (STM32F730) and an older ABI, but its driver structure
-  (keyboard scanning, display over FMC, USB, external flash) carries over.
-  Port the logic, not the code: registers and pins differ.
-* `make snapshot` (official firmware running) dumps RCC, every GPIO port,
-  FMC, OCTOSPI and ADC registers. It's the stand-in for schematics.
-* RM0468 (STM32H723/733/725/735/730 reference manual) and the generated
-  register classes in `device/shared-core/regs/stm32h725/`, used like this:
-  `auto cr = STM32H725::RCC::CR::Read(); cr.getBits(…);`
-* `epsilon/tools/gdb/stm32h725.gdb` (`n0120-regs` in GDB) gives
-  `showRCC_CR`-style register printers.
+Known simplifications compared with stock (all marked `TODO(port)` in
+the source):
+- **Suspend** stays in Sleep mode (woken every millisecond by SysTick)
+  instead of Stop mode with an EXTI wake-up. That is less frugal.
+  `Clocks::save/restoreConfiguration` exists for the Stop-mode upgrade.
+- **The LED** uses software PWM on GPIOs, not timer PWM.
+- **The display backend** only speaks DCS over FMC.
+- **No MPU** is configured.
 
-## 5. Constraints and gotchas
+## 5. Filling in `config/port_board.h`
 
-* **64 KiB kernel, about 2.4 KiB of RAM.** The linker fails when either
-  overflows. `make size` shows usage. `DEBUG=1` kernels are built with
-  `-Os` upstream; this port keeps that. If you outgrow the RAM, the D3-domain
-  SRAM4 (`0x38000000`, 16 KiB) is a candidate (check its clock in the
-  snapshot). You can also change `board.h`, but then only userlands built
-  from this tree will fit.
-* **No static constructors.** `.init_array` must stay empty, and the linker
-  enforces it. Use `constexpr` objects or explicit `init()` calls.
-* **Hardware breakpoints only.** Code executes from external flash. OpenOCD
-  forces `hbreak`; the Cortex-M7 has 8 comparators.
+All board knowledge lives in
+`epsilon/shared/ion/src/device/core/device/include/n0120/config/port_board.h`.
+Each section has a `Configured` flag. While it is `false`, that driver
+never touches hardware and reports a neutral value (no key, battery full,
+not plugged). This makes it safe to boot the kernel before you know any
+pins.
+
+Recommended order, with where the data comes from (`make snapshot` with
+the official firmware running):
+
+1. **Keyboard.** In the snapshot, rows are usually open-drain outputs
+   (`MODER=01`, `OTYPER=1`) and columns are pulled-up inputs (`MODER=00`,
+   `PUPDR=01`). That gives the pin sets, not which key is where. To map
+   them: in OpenOCD, `mdw` the column ports' `IDR` while you hold one key.
+   Pressing Home must light row 1 / column 0 (`keys.inc` order).
+2. **Display.** Find the bus first:
+   - FMC: `FMC_BCR1` enabled, and pins in AF12. The address line in AF12
+     that is not a data line is D/CX. For a 16-bit bus, `FMC_Ax` gives
+     `DataAddress = 0x60000000 | 1 << (x + 1)`.
+   - SPI or another bus: a new backend is needed (`display_panel.h` is
+     the interface).
+
+   Then identify the controller: send DCS `0x04` (RDDID) from OpenOCD,
+   `mww` the command address and `mdh` the data address. Fill in
+   `ReadFormat`, then check with the hardware-test app's LCD tests, which
+   use `POSTPushMulticolor` and `pullRect`.
+3. **Backlight and LED.** Find the remaining GPIO outputs in the snapshot.
+   Toggle each candidate from OpenOCD (`mww` on `BSRR`) and watch.
+4. **Battery.** An analog pin (`MODER=11`) and the official firmware's
+   `ADCx_SQR1` / `PCSEL` give instance and channel. Measure the battery
+   with a multimeter, compare with `n0120-status` / `voltage()`, and
+   adjust `DividerRatio`. The charge thresholds in `battery.cpp` are
+   estimates: tune them against the stock battery icon.
+5. **USB.** Confirm PA9 is an input that goes high when plugged.
+6. **Power.** Which `WKUPn` pin is ON/OFF: PA0, PA2, PC13 or PC1 on this
+   package.
+
+Then run `make kernel-fakeboard` occasionally. It builds with every flag on
+and invented pins, only to confirm the kernel still fits. Today that is
+~14 KiB of 64 KiB, ~0.55 KiB of the kernel's AXI RAM, 1.7 KiB of DTCM.
+It cannot be flashed by mistake: it builds into `output-fakeboard/`, and
+`make check` refuses its `FAKEBRD` header.
+
+## 6. Constraints and gotchas
+
+* **64 KiB kernel, ~2.4 KiB of AXI RAM.** The linker fails when either
+  overflows. Put larger buffers in DTCM (`KERNEL_DTCM`, `drivers/placement.h`).
+* **No static constructors.** `.init_array` must stay empty, and the
+  linker enforces it. Use `constexpr` objects, `OMG::GlobalBox` + `init()`,
+  or explicit init functions.
+* **Code that runs while the external flash is busy** (`KERNEL_RAMFUNC`)
+  must not call anything outside ITCM: no library calls, no compiler
+  `memcpy`, no `.rodata` tables. Check the disassembly of `.itcm_text`:
+  it should contain no `bl`/`blx`.
+* **Interrupt priorities** (`drivers/nvic.h`): SysTick 0x40 > SVCall 0x80
+  > deferred IRQ 0xC0 > PendSV 0xF0. Anything that draws must run at or
+  below SVC priority.
+* **GCC 13 LTO:** don't add weak default handlers for symbols that also
+  have a strong definition in an assembly file. That crashes the IPA ICF
+  pass (see the comment in `debug.cpp`).
+* **Hardware breakpoints only.** Code executes from external flash.
 * **Version lock.** The kernel refuses a userland whose expected version
-  differs (`g_launchStatus = VersionMismatch`). Build both from this tree
-  (`APP_VERSION` in `epsilon/epsilon/Makefile`).
+  differs (`n0120-launch` shows `VersionMismatch`). Build both from this
+  tree.
+* **Authentication.** `drivers/authentication.cpp` starts at
+  `ThirdParty`. Exam mode and the LED then behave as on any unofficial
+  firmware. `NumWorks` enables everything, but makes the exam LED
+  meaningless.
 * **Don't brick it.** Never erase internal flash sectors or change option
-  bytes from OpenOCD without a backup. RDP level 2 permanently disables SWD.
-  Prefer writing the slot you are *not* running from.
-* **Authentication.** `Port::clearanceLevel()` reports `ThirdParty`, which
-  disables exam mode and similar features in the userland. Change it in
-  `drivers/svcall_table.cpp` if your setup should behave as official.
+  bytes without a backup. RDP level 2 permanently disables SWD.
 
-## 6. Debug loop
+## 7. Debug loop
 
 ```sh
 make -j8 all && make check
@@ -155,9 +222,13 @@ make gdb SLOT=B                                          # terminal 2
 (gdb) n0120-reset-kernel        # stops at start() after the bootloader
 (gdb) hbreak Ion::Device::Userland::launch
 (gdb) continue
+(gdb) n0120-status              # clock source/frequency, flash, circuit breaker
 (gdb) n0120-launch              # Launched / InvalidHeader / VersionMismatch …
 (gdb) n0120-userland-syms       # optional: userland symbols too
-(gdb) continue                  # first unimplemented SVC halts here
-(gdb) n0120-svc-report
+(gdb) continue
 (gdb) n0120-fault               # after a fault: decoded CFSR/HFSR, faulting pc
 ```
+
+Reference material: `make reference` (Epsilon 18, last public kernel,
+N0110), RM0468 (STM32H72x reference manual), and the generated register
+classes in `device/shared-core/regs/stm32h725/`.

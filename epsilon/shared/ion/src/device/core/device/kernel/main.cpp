@@ -1,6 +1,19 @@
 #include "main.h"
 
+#include "drivers/backlight.h"
+#include "drivers/battery.h"
+#include "drivers/circuit_breaker.h"
+#include "drivers/clocks.h"
 #include "drivers/cortex.h"
+#include "drivers/display.h"
+#include "drivers/events.h"
+#include "drivers/external_flash.h"
+#include "drivers/keyboard.h"
+#include "drivers/led.h"
+#include "drivers/nvic.h"
+#include "drivers/system.h"
+#include "drivers/timing.h"
+#include "drivers/usb.h"
 #include "drivers/userland.h"
 
 namespace Ion {
@@ -9,24 +22,34 @@ namespace Kernel {
 
 /* Kernel bring-up, called by start() once RAM and the vector table are set.
  *
- * What the bootloader is assumed to have done already (the kernel runs from
- * the external flash, so at least the first two must hold):
- *   - clock tree (PLLs, flash wait states, voltage scaling),
- *   - OCTOSPI in memory-mapped mode for the external flash at 0x90000000,
- *   - probably the LCD (the boot logo is drawn by the bootloader).
+ * Assumed done by the bootloader (the kernel runs from the external flash,
+ * so at least the first two must hold): clock tree, OCTOSPI memory-mapped
+ * mode, and probably the LCD (it drew the logo).
  *
- * Porting order that gives visible progress early (see PORTING.md):
- *   timing (SysTick) -> keyboard -> display -> backlight -> LED -> battery
- *   -> USB/DFU -> flash write -> power/standby -> circuit breaker. */
+ * Board-specific drivers stay inert until their section of
+ * config/port_board.h is filled in and its `Configured` flag set. */
 void main() {
-  /* TODO(port): init drivers here, e.g.
-   *   Timing::init();     // SysTick at 1 kHz, needed by msleep/millis
-   *   Keyboard::init();
-   *   Display::init();    // if the bootloader's LCD setup is not enough
-   * then hook their SVCs in drivers/svcall_table.cpp. */
+  Clocks::init();  // first: everything else needs the frequencies
+  NVIC::setSystemPriorities();
+  NVIC::setPriority(NVIC::DeferredIRQn, NVIC::PriorityDeferred);
+  NVIC::clearPending(NVIC::DeferredIRQn);
+  NVIC::enable(NVIC::DeferredIRQn);
 
-  /* Global interrupts were masked in start(). */
+  System::init();  // reset cause, RNG
+  System::seedStackCanary();
+  CircuitBreaker::init();
+  Events::init();
+  Keyboard::init();
+  Display::init();
+  Backlight::init();
+  LED::init();
+  Battery::init();
+  Flash::init();
+
+  // Interrupts were masked in start(). SysTick last: it drives the others.
   asm volatile("cpsie i" ::: "memory");
+  Timing::init();
+  USB::init();  // needs msleep
 
   Userland::launch();
 }

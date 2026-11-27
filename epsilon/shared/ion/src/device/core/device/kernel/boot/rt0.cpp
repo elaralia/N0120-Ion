@@ -11,6 +11,11 @@ extern char _isr_vector_table_start_flash;
 extern char _isr_vector_table_start_ram;
 extern char _isr_vector_table_end_ram;
 extern char _main_stack_start;
+extern char _itcm_text_start_flash;
+extern char _itcm_text_start_ram;
+extern char _itcm_text_end_ram;
+extern char _dtcm_bss_start;
+extern char _dtcm_bss_end;
 extern uintptr_t __stack_chk_guard;
 }
 
@@ -27,7 +32,15 @@ extern "C" __attribute__((used, noreturn, noinline)) void kernel_start() {
          &_isr_vector_table_end_ram - &_isr_vector_table_start_ram);
   Cortex::setVectorTable(&_isr_vector_table_start_ram);
 
-  /* TODO(port): seed the stack canary from the RNG once Random is ported. */
+  /* Tightly coupled memories: zero the DTCM buffers, copy the code that has
+   * to run while the external flash is busy into ITCM. */
+  memset(&_dtcm_bss_start, 0, &_dtcm_bss_end - &_dtcm_bss_start);
+  memcpy(&_itcm_text_start_ram, &_itcm_text_start_flash,
+         &_itcm_text_end_ram - &_itcm_text_start_ram);
+  Cortex::dsb();
+  Cortex::isb();
+
+  /* Fixed until Kernel::main reseeds it from the RNG. */
   __stack_chk_guard = 0x5EED5EED;
 
   Cortex::enableFPU();

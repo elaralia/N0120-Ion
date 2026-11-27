@@ -23,14 +23,41 @@ $(addprefix $(_ion_port_kernel)/, \
   main.cpp \
   boot/isr_stm32h.c \
   boot/rt0.cpp \
+  drivers/authentication.cpp \
+  drivers/backlight.cpp \
+  drivers/battery.cpp \
+  drivers/circuit_breaker.cpp \
+  drivers/circuit_breaker_as.S \
+  drivers/clocks.cpp \
   drivers/cortex.cpp \
   drivers/debug.cpp \
+  drivers/display.cpp \
+  drivers/display_panel_dcs_fmc.cpp \
+  drivers/events.cpp \
+  drivers/external_flash.cpp \
   drivers/kernel_header.cpp \
+  drivers/keyboard.cpp \
+  drivers/led.cpp \
   drivers/libc.c \
+  drivers/power.cpp \
   drivers/svcall_handler_as.S \
   drivers/svcall_table.cpp \
   drivers/svcall_unimplemented.cpp \
+  drivers/system.cpp \
+  drivers/timing.cpp \
+  drivers/usb.cpp \
   drivers/userland.cpp \
+) \
+$(addprefix shared/, \
+  events.cpp \
+  events_modifier.cpp \
+  keyboard.cpp \
+  keyboard_queue.cpp \
+  layout_events/$(ION_variant)/layout_events.cpp \
+) \
+$(addprefix device/shared/drivers/, \
+  base64.cpp \
+  serial_number.cpp \
 ) \
 $(addprefix simulator/shared/, \
   crc32.cpp \
@@ -52,3 +79,8 @@ _lddeps_ion_kernel := \
 # by tools/device/registers/generate_peripherals.py).
 PRIVATE_SFLAGS_ion += \
   -I$(PATH_ion)/src/device/core/device/shared-core/regs
+
+# make kernel-fakeboard: invented pins, only to measure code size.
+ifeq ($(N0120_PORT_FAKE_BOARD),1)
+PRIVATE_SFLAGS_ion += -DN0120_PORT_FAKE_BOARD=1
+endif
