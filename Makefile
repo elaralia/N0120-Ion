@@ -18,7 +18,7 @@ USERLAND_ORIGIN_A := 0x90010000
 USERLAND_ORIGIN_B := 0x90410000
 
 .PHONY: help setup kernel kernel-fakeboard userland all check size test-qemu test-qemu-all flash-kernel flash-userland \
-        dfu-list openocd gdb backup snapshot octospi-write regs reference clean
+        dfu-list dfu-dump-internal protection openocd gdb backup snapshot octospi-write regs reference clean
 
 help:
 	@echo "N0120-Ion — variables: SLOT=A|B (default A), DEBUG=0|1"
@@ -38,7 +38,9 @@ help:
 	@echo
 	@echo "  make openocd          start OpenOCD (PROBE=auto|cmsis-dap|rpi-native|rpi-gpiod)"
 	@echo "  make gdb              GDB on kernel.SLOT.elf (GDB_TARGET=host:3333)"
-	@echo "  make backup           dump internal + external flash over SWD to backups/"
+	@echo "  make protection       RDP level and option bytes over SWD (read-only)"
+	@echo "  make backup           external (+ internal at RDP 0) flash over SWD to backups/"
+	@echo "  make dfu-dump-internal  internal flash over USB DFU (stock firmware, no debugger)"
 	@echo "  make snapshot         dump clock/GPIO/FMC/OCTOSPI config of the running firmware"
 	@echo "  make octospi-write    EXPERIMENTAL: write kernel.SLOT.bin over SWD"
 	@echo
@@ -113,6 +115,17 @@ openocd:
 
 gdb:
 	SLOT=$(SLOT) BUILD=$(BUILD) tools/n0120/gdb.sh
+
+protection:
+	tools/n0120/openocd.sh -c "init; n0120_protection; shutdown"
+
+# Internal flash (bootloader, pseudo-OTP, trampoline) read through the
+# running firmware's DFU: Epsilon's DFU backend serves reads of any address
+# (shared/ion/src/device/shared/drivers/dfu_interfaces.cpp). At RDP 1 this
+# only works if no debugger has been attached since the last power-on.
+dfu-dump-internal:
+	@mkdir -p backups
+	dfu-util -d 0483:a291 -a 0 -s 0x08000000:0x80000 -U backups/n0120-internal-dfu.bin
 
 backup:
 	tools/n0120/openocd.sh -c "init; n0120_backup $(CURDIR)/backups; shutdown"
