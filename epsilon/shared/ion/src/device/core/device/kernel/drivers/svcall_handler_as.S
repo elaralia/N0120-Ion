@@ -15,9 +15,9 @@
  * Struct returns use a pointer passed in r0 (SVC_RETURNING_STASH_ADDRESS_IN_R0)
  * and need nothing special here.
  *
- * TODO(port): pointers coming from the userland are not validated yet.
- * Check them against the userland's RAM/flash ranges before dereferencing
- * (upstream calls these the "...Secure" variants), or configure the MPU. */
+ * Pointers coming from the userland are validated by the kernel functions
+ * themselves (userland_memory.h): the handler runs privileged, so the MPU
+ * does not protect kernel memory from a malicious pointer argument. */
 
 #include "svcall_count.h"
 

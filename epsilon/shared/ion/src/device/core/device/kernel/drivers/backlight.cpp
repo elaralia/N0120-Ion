@@ -5,6 +5,7 @@
 
 #include "gpio.h"
 #include "nvic.h"
+#include "pwm.h"
 #include "timing.h"
 
 namespace Ion {
@@ -18,10 +19,24 @@ static uint8_t s_brightness = Ion::Backlight::MaxBrightness;
 static int s_level = Config::NumberOfLevels - 1;  // PulseCount: current step
 static bool s_enabled = true;
 
-static bool configured() { return Config::Configured && Port::Board::isValid(Config::EnablePin); }
+constexpr bool k_pwm = Config::DriverMode == Config::Mode::PWM;
+
+static bool configured() {
+  if (!Config::Configured) {
+    return false;
+  }
+  return k_pwm ? PWM::isValid(Config::PWMChannel) : Port::Board::isValid(Config::EnablePin);
+}
 
 void init() {
   if (!configured()) {
+    return;
+  }
+  if constexpr (k_pwm) {
+    PWM::init(Config::PWMChannel, Config::PWMFrequency);
+    PWM::setDuty(Config::PWMChannel, 1.0f);
+    s_enabled = true;
+    s_brightness = Ion::Backlight::MaxBrightness;
     return;
   }
   GPIO::configureOutput(Config::EnablePin, true);
@@ -33,6 +48,11 @@ void init() {
 
 void shutdown() {
   if (!configured()) {
+    return;
+  }
+  if constexpr (k_pwm) {
+    PWM::shutdown(Config::PWMChannel);
+    s_enabled = false;
     return;
   }
   GPIO::write(Config::EnablePin, false);
@@ -59,6 +79,16 @@ void setBrightness(uint8_t b) {
   }
   s_brightness = b;
   if (!configured()) {
+    return;
+  }
+  if constexpr (k_pwm) {
+    if (!s_enabled) {
+      PWM::init(Config::PWMChannel, Config::PWMFrequency);
+      s_enabled = true;
+    }
+    // Perceived brightness is roughly quadratic in duty cycle.
+    float x = float(b) / float(Ion::Backlight::MaxBrightness);
+    PWM::setDuty(Config::PWMChannel, x * x);
     return;
   }
   if (b == 0) {

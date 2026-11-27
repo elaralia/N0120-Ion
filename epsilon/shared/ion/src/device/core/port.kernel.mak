@@ -32,14 +32,18 @@ $(addprefix $(_ion_port_kernel)/, \
   drivers/cortex.cpp \
   drivers/debug.cpp \
   drivers/display.cpp \
-  drivers/display_panel_dcs_fmc.cpp \
+  drivers/display_link.cpp \
+  drivers/display_panel_dcs.cpp \
   drivers/events.cpp \
   drivers/external_flash.cpp \
   drivers/kernel_header.cpp \
   drivers/keyboard.cpp \
   drivers/led.cpp \
+  drivers/mpu.cpp \
   drivers/libc.c \
   drivers/power.cpp \
+  drivers/pwm.cpp \
+  drivers/stop_mode.cpp \
   drivers/svcall_handler_as.S \
   drivers/svcall_table.cpp \
   drivers/svcall_unimplemented.cpp \
@@ -83,4 +87,7 @@ PRIVATE_SFLAGS_ion += \
 # make kernel-fakeboard: invented pins, only to measure code size.
 ifeq ($(N0120_PORT_FAKE_BOARD),1)
 PRIVATE_SFLAGS_ion += -DN0120_PORT_FAKE_BOARD=1
+endif
+ifeq ($(N0120_PORT_FAKE_DISPLAY_SPI),1)
+PRIVATE_SFLAGS_ion += -DN0120_PORT_FAKE_DISPLAY_SPI=1
 endif

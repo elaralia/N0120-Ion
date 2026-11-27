@@ -24,6 +24,11 @@ void hideSpinner();
 
 void setSleep(bool asleep);
 
+/* Full-screen crash report (white on dark red, small font). Draws directly
+ * to the panel: safe from fault handlers. No-op if the display is not
+ * configured. */
+void showPanicScreen(const char* const* lines, int numberOfLines);
+
 }  // namespace Display
 }  // namespace Device
 }  // namespace Ion

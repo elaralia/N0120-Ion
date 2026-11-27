@@ -12,6 +12,7 @@
 #include "keyboard.h"
 #include "led.h"
 #include "mmio.h"
+#include "stop_mode.h"
 #include "timing.h"
 #include "usb.h"
 
@@ -50,12 +51,34 @@ static void peripheralsOn(uint8_t brightness) {
   Keyboard::setPollingEnabled(true);
 }
 
-/* Screen and backlight off until ON/OFF is pressed again.
- *
- * TODO(port): this keeps the core in Sleep (WFI, woken by SysTick), which
- * is simple and safe but not frugal. Stop mode with an EXTI wake-up on the
- * ON/OFF line and Clocks::restoreConfiguration() afterwards is the next
- * step; it needs the keyboard pins to be known. */
+/* One low-power period: Stop mode until ON/OFF is pressed or USB is
+ * (un)plugged, or, if Stop is not possible (keyboard not configured), a
+ * 50 ms WFI nap. Time does not advance in Stop: millis() resumes where it
+ * was (there is no running timer to measure the gap). */
+static void lowPowerPeriod() {
+  Port::Board::Pin onOffPin;
+  bool activeLow;
+  if (Keyboard::prepareOnOffWakeUp(&onOffPin, &activeLow)) {
+    StopMode::WakeUpLine lines[2] = {{onOffPin, !activeLow, activeLow}, {}};
+    int n = 1;
+    if (Port::Board::USB::Configured &&
+        Port::Board::USB::VbusPin.number != onOffPin.number) {
+      lines[1] = {Port::Board::USB::VbusPin, true, true};  // plug and unplug
+      n = 2;
+    }
+    LED::freezeForStop();
+    bool stopped = StopMode::enter(lines, n);
+    Keyboard::endOnOffWakeUp();
+    if (stopped) {
+      return;
+    }
+  }
+  Ion::Timing::msleep(50);
+}
+
+/* Screen and backlight off until ON/OFF is pressed again. While asleep the
+ * LED keeps showing the charging state (it is refreshed on every USB plug
+ * change, which also wakes the core from Stop). */
 void suspend(bool checkIfOnOffKeyReleased) {
   if (checkIfOnOffKeyReleased) {
     waitForOnOffRelease();
@@ -67,8 +90,8 @@ void suspend(bool checkIfOnOffKeyReleased) {
   uint8_t brightness;
   peripheralsOff(&brightness);
   while (true) {
-    Ion::Timing::msleep(50);
     LED::updateColorWithPlugAndCharge();
+    lowPowerPeriod();
     if (onOffDown()) {
       break;
     }

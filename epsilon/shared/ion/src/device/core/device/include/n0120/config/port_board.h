@@ -24,6 +24,9 @@
 #ifndef N0120_PORT_FAKE_BOARD
 #define N0120_PORT_FAKE_BOARD 0
 #endif
+#ifndef N0120_PORT_FAKE_DISPLAY_SPI
+#define N0120_PORT_FAKE_DISPLAY_SPI 0
+#endif
 
 namespace Ion {
 namespace Device {
@@ -44,6 +47,19 @@ struct Pin {
 enum Port : uint8_t { PA = 0, PB, PC, PD, PE, PF, PG, PH, PI, PJ, PK };
 constexpr Pin NoPin = {0xFF, 0xFF};
 constexpr bool isValid(Pin p) { return p.port <= PK && p.number < 16; }
+
+/* A timer PWM output (drivers/pwm.cpp): timer number (1, 2, 3, ... 24),
+ * channel 1-4, whether the pin is the complementary CHxN output, output
+ * polarity, the pin and its alternate function number (datasheet AF table). */
+struct PWMOutput {
+  uint8_t timer;
+  uint8_t channel;
+  bool complementary;
+  bool activeLow;
+  Pin pin;
+  uint8_t alternateFunction;
+};
+constexpr PWMOutput NoPWM = {0, 0, false, false, NoPin, 0};
 
 // Clocks ---------------------------------------------------------------------
 
@@ -91,11 +107,17 @@ constexpr bool DedicatedOnOffActiveLow = true;
 namespace Display {
 constexpr bool Configured = FakeBoard;
 
-/* Bus between the MCU and the LCD controller. Only an 8080-style parallel
- * bus on the FMC is implemented so far (that is what the N0110 used); add a
- * backend in drivers/display_panel_*.cpp for anything else. */
-enum class Bus : uint8_t { FMC8080 };
+/* Bus between the MCU and the LCD controller (drivers/display_link.cpp):
+ *   FMC8080  8080-style parallel bus on the FMC, 16- or 8-bit (the N0110)
+ *   SPI4Wire MIPI DBI type C option 3: SCK, MOSI (+ optional MISO for
+ *            read-back), a D/CX GPIO and an optional chip-select GPIO
+ * Either way the controller is driven with MIPI DCS commands. */
+enum class Bus : uint8_t { FMC8080, SPI4Wire };
+#if N0120_PORT_FAKE_DISPLAY_SPI
+constexpr Bus PanelBus = Bus::SPI4Wire;
+#else
 constexpr Bus PanelBus = Bus::FMC8080;
+#endif
 
 /* FMC: the bootloader has already configured the FMC bank and its pins (the
  * logo is on screen). The command/data selection (D/CX) is an address line:
@@ -106,14 +128,49 @@ constexpr uint32_t CommandAddress = FakeBoard ? 0x60000000 : 0;
 constexpr uint32_t DataAddress = FakeBoard ? 0x60020000 : 0;
 constexpr bool BusIs16Bit = true;
 
+/* SPI: instance 1..6. If the bootloader left that SPI enabled as a master,
+ * its configuration (clock, mode) is kept and only the GPIOs below are used;
+ * otherwise it is set up from these values. */
+constexpr int SPIInstance = FakeBoard ? 4 : 0;
+constexpr Pin SPISCKPin = FakeBoard ? Pin{PE, 12} : NoPin;
+constexpr Pin SPIMOSIPin = FakeBoard ? Pin{PE, 14} : NoPin;
+constexpr Pin SPIMISOPin = NoPin;  // read-back (pullRect) only if wired
+constexpr uint8_t SPIAlternateFunction = 5;
+constexpr uint8_t SPIBaudRateExponent = 2;  // f = spi_ker_ck / 2^(n + 1), MBR
+constexpr bool SPIMode3 = false;            // CPOL = CPHA = 1 (else mode 0)
+constexpr Pin DataCommandPin = FakeBoard ? Pin{PE, 15} : NoPin;  // D/CX
+constexpr Pin ChipSelectPin = FakeBoard ? Pin{PE, 11} : NoPin;   // active low
+
 /* Pixel read-back (pullRect: screenshots, POST). MIPI DCS controllers send
- * a dummy read, then either RGB565 words or 3 bytes per pixel (RGB666). */
+ * dummy data first, then either RGB565 (2 bytes) or RGB666 (3 bytes, 6-bit
+ * components left-aligned) per pixel. On a 16-bit FMC bus RGB666 comes as
+ * 2 pixels in 3 words. */
 enum class ReadFormat : uint8_t { RGB565, RGB666Packed };
 constexpr ReadFormat PixelReadFormat = ReadFormat::RGB666Packed;
-constexpr int DummyReadsBeforePixels = 1;
+constexpr int DummyReadsBeforePixels = 1;  // bus reads (words or bytes)
 
 /* Tearing effect output of the panel (vblank), NoPin if not wired. */
 constexpr Pin TearingEffectPin = FakeBoard ? Pin{PB, 11} : NoPin;
+
+/* Optional hardware reset line (active low), used only by the init
+ * sequence below. */
+constexpr Pin ResetPin = NoPin;
+
+/* The bootloader normally initialises the panel (it draws the logo), so the
+ * kernel does not. Set RunInitSequence for a bootloader that does not, or
+ * to change the panel setup. Format: command, number of data bytes, data
+ * bytes..., delay in ms after the command. This default is the generic
+ * part of every DCS panel bring-up; real panels usually also want their
+ * vendor power/gamma commands. */
+constexpr bool RunInitSequence = false;
+constexpr uint8_t InitSequence[] = {
+    0x01, 0, 150,                 // SWRESET
+    0x11, 0, 120,                 // SLPOUT
+    0x3A, 1, 0x55, 0,             // COLMOD: 16 bits per pixel
+    0x36, 1, 0x60, 0,             // MADCTL: landscape (MV | MX), RGB order
+    0x21, 0, 0,                   // INVON (most IPS panels need it)
+    0x29, 0, 20,                  // DISPON
+};
 
 /* Panel geometry as seen by the controller. If the controller is natively
  * portrait (240x320), the bootloader's MADCTL rotation already makes it
@@ -128,23 +185,33 @@ namespace Backlight {
 constexpr bool Configured = FakeBoard;
 /* GPIOOnOff: a single enable pin (on/off only).
  * PulseCount: 1-wire "pulse to step" LED drivers (RT9365/AW9364-like, used
- * on the N0110): N falling edges select the N-th lower level, wrapping. */
-enum class Mode : uint8_t { GPIOOnOff, PulseCount };
+ * on the N0110): N falling edges select the N-th lower level, wrapping.
+ * PWM: a timer channel drives the LED driver's enable/dimming input. */
+enum class Mode : uint8_t { GPIOOnOff, PulseCount, PWM };
 constexpr Mode DriverMode = Mode::PulseCount;
-constexpr Pin EnablePin = FakeBoard ? Pin{PC, 6} : NoPin;
-constexpr int NumberOfLevels = 16;  // PulseCount only
+constexpr Pin EnablePin = FakeBoard ? Pin{PC, 6} : NoPin;  // GPIOOnOff, PulseCount
+constexpr int NumberOfLevels = 16;                           // PulseCount
+constexpr PWMOutput PWMChannel = NoPWM;                      // PWM
+constexpr uint32_t PWMFrequency = 20000;                     // PWM, Hz
 }  // namespace Backlight
 
 // LED --------------------------------------------------------------------------
 
 namespace LED {
 constexpr bool Configured = FakeBoard;
-/* RGB LED, one GPIO per channel, driven on/off (software PWM in SysTick
- * gives 16 levels per channel). */
+/* RGB LED, either:
+ *   GPIO: one GPIO per channel, 16-level software PWM from SysTick;
+ *   TimerPWM: one timer channel per colour (smooth, no CPU cost). */
+enum class Drive : uint8_t { GPIO, TimerPWM };
+constexpr Drive LEDDrive = FakeBoard ? Drive::TimerPWM : Drive::GPIO;
 constexpr Pin RedPin = FakeBoard ? Pin{PB, 0} : NoPin;
 constexpr Pin GreenPin = FakeBoard ? Pin{PB, 12} : NoPin;
 constexpr Pin BluePin = FakeBoard ? Pin{PB, 13} : NoPin;
-constexpr bool ActiveHigh = true;
+constexpr bool ActiveHigh = true;  // GPIO drive
+constexpr PWMOutput RedPWM = FakeBoard ? PWMOutput{3, 3, false, false, {PB, 0}, 2} : NoPWM;
+constexpr PWMOutput GreenPWM = FakeBoard ? PWMOutput{3, 2, false, false, {PB, 5}, 2} : NoPWM;
+constexpr PWMOutput BluePWM = FakeBoard ? PWMOutput{3, 4, false, false, {PB, 1}, 2} : NoPWM;
+constexpr uint32_t PWMFrequency = 1000;  // Hz
 }  // namespace LED
 
 // Battery ----------------------------------------------------------------------

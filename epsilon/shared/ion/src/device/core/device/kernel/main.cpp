@@ -39,6 +39,13 @@ void main() {
   System::seedStackCanary();
   CircuitBreaker::init();
   Events::init();
+
+  /* Time base before the drivers: some of them wait (msleep) while
+   * initialising (display init sequence, USB). Interrupts were masked in
+   * start(). */
+  asm volatile("cpsie i" ::: "memory");
+  Timing::init();
+
   Keyboard::init();
   Display::init();
   Backlight::init();
@@ -46,10 +53,7 @@ void main() {
   Battery::init();
   Flash::init();
 
-  // Interrupts were masked in start(). SysTick last: it drives the others.
-  asm volatile("cpsie i" ::: "memory");
-  Timing::init();
-  USB::init();  // needs msleep
+  USB::init();
 
   Userland::launch();
 }

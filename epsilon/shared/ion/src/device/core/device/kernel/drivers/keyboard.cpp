@@ -130,6 +130,35 @@ void tick(uint32_t nowMs) {
   }
 }
 
+bool prepareOnOffWakeUp(Port::Board::Pin* pin, bool* activeLow) {
+  if (!configured()) {
+    return false;
+  }
+  if (Port::Board::isValid(Config::DedicatedOnOffPin)) {
+    *pin = Config::DedicatedOnOffPin;
+    *activeLow = Config::DedicatedOnOffActiveLow;
+    return true;
+  }
+  constexpr int key = static_cast<int>(Ion::Keyboard::Key::OnOff);
+  constexpr int row = key / Config::NumberOfColumns;
+  constexpr int column = key % Config::NumberOfColumns;
+  for (int r = 0; r < Config::NumberOfRows; r++) {
+    selectRow(r, r == row);
+  }
+  *pin = Config::ColumnPins[column];
+  *activeLow = Config::ActiveLow;
+  return true;
+}
+
+void endOnOffWakeUp() {
+  if (!configured()) {
+    return;
+  }
+  for (int r = 0; r < Config::NumberOfRows; r++) {
+    selectRow(r, false);
+  }
+}
+
 uint64_t scanSVC() { return static_cast<uint64_t>(Ion::Keyboard::scan()); }
 
 uint64_t popStateSVC() { return static_cast<uint64_t>(Ion::Keyboard::popState()); }

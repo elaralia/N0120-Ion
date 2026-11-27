@@ -4,13 +4,122 @@
 #include <stdlib.h>
 
 #include "../boot/isr.h"
+#include "clocks.h"
 #include "cortex.h"
+#include "display.h"
 
 namespace Ion {
 namespace Device {
 namespace Debug {
 
 volatile FaultRecord g_lastFault;
+
+static char* appendString(char* p, const char* end, const char* s) {
+  while (*s && p < end - 1) {
+    *p++ = *s++;
+  }
+  *p = 0;
+  return p;
+}
+
+static char* appendHex(char* p, const char* end, uint32_t v) {
+  char digits[11] = {'0', 'x'};
+  for (int i = 0; i < 8; i++) {
+    digits[2 + i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 0xF];
+  }
+  digits[10] = 0;
+  return appendString(p, end, digits);
+}
+
+static char* appendDecimal(char* p, const char* end, uint32_t v) {
+  char digits[11];
+  int n = 0;
+  do {
+    digits[n++] = '0' + v % 10;
+    v /= 10;
+  } while (v && n < 10);
+  while (n && p < end - 1) {
+    *p++ = digits[--n];
+  }
+  *p = 0;
+  return p;
+}
+
+static const char* kindName(uint32_t kind) {
+  switch (kind) {
+    case 2: return "NMI";
+    case 3: return "HardFault";
+    case 4: return "MemManage (MPU / bad access)";
+    case 5: return "BusFault";
+    case 6: return "UsageFault";
+    case 11: return "SVC from the kernel";
+    case 12: return "DebugMonitor";
+    case 0xA5: return "Kernel assertion failed";
+    case 0xFF: return "Unexpected interrupt";
+    default: return "Panic";
+  }
+}
+
+/* Without a debugger: report on screen, wait, reset (the bootloader then
+ * starts again). The wait uses the cycle counter: SysTick may not run here
+ * (we can be inside a fault handler). */
+static void reportAndReset() {
+  constexpr int k_lineLength = 46;
+  static char lines[8][k_lineLength];
+  const volatile FaultRecord& f = g_lastFault;
+  int n = 0;
+  auto line = [&]() { return lines[n]; };
+  auto lineEnd = [&]() { return lines[n] + k_lineLength; };
+
+  appendString(line(), lineEnd(), "N0120-Ion kernel panic");
+  n++;
+  appendString(line(), lineEnd(), kindName(f.kind));
+  n++;
+  if (f.kind == 0xA5) {
+    appendString(line(), lineEnd(), f.assertExpression ? f.assertExpression : "?");
+    n++;
+    char* p = appendString(line(), lineEnd(), f.assertFile ? f.assertFile : "?");
+    p = appendString(p, lineEnd(), ":");
+    appendDecimal(p, lineEnd(), f.assertLine);
+    n++;
+  } else if (f.kind != 0) {
+    char* p = appendString(line(), lineEnd(), "pc ");
+    p = appendHex(p, lineEnd(), f.pc);
+    p = appendString(p, lineEnd(), "  lr ");
+    appendHex(p, lineEnd(), f.lr);
+    n++;
+    p = appendString(line(), lineEnd(), "CFSR ");
+    p = appendHex(p, lineEnd(), f.cfsr);
+    p = appendString(p, lineEnd(), "  HFSR ");
+    appendHex(p, lineEnd(), f.hfsr);
+    n++;
+    p = appendString(line(), lineEnd(), "MMFAR ");
+    p = appendHex(p, lineEnd(), f.mmfar);
+    p = appendString(p, lineEnd(), " BFAR ");
+    appendHex(p, lineEnd(), f.bfar);
+    n++;
+    appendString(line(), lineEnd(), (f.excReturn & 4) ? "in the userland" : "in the kernel");
+    n++;
+  }
+  appendString(line(), lineEnd(), "Restarting in 10 seconds...");
+  n++;
+  const char* pointers[8];
+  for (int i = 0; i < n; i++) {
+    pointers[i] = lines[i];
+  }
+  Display::showPanicScreen(pointers, n);
+
+  uint32_t perSecond = Clocks::coreFrequency();
+  for (int s = 0; s < 10; s++) {
+    uint32_t start = Clocks::cycles();
+    while (Clocks::cycles() - start < perSecond) {
+      if (Cortex::debuggerAttached()) {
+        return;  // a debugger showed up: let panic() break instead
+      }
+    }
+  }
+  Cortex::resetCore();
+}
 
 void panic() {
   while (true) {
@@ -19,8 +128,7 @@ void panic() {
        * Stepping past this BKPT loops back here. */
       Cortex::breakpoint();
     } else {
-      // TODO(port): show a message on screen before resetting?
-      Cortex::resetCore();
+      reportAndReset();
     }
   }
 }

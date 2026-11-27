@@ -2,11 +2,13 @@
 
 #include <config/board.h>
 #include <shared/drivers/kernel_header.h>
+#include <shared/drivers/trampoline.h>
 #include <shared/drivers/userland_header.h>
 #include <string.h>
 
 #include "cortex.h"
 #include "debug.h"
+#include "mpu.h"
 
 namespace Ion {
 namespace Device {
@@ -27,6 +29,26 @@ enum class LaunchStatus : uint32_t {
   InvalidVector,
 };
 volatile LaunchStatus g_launchStatus = LaunchStatus::NotTried;
+
+/* The userland's memcpy/memset/str* are not linked into it: they jump
+ * through a table of function pointers the bootloader keeps at
+ * TrampolineOrigin in internal flash (shared/drivers/trampoline.cpp). An
+ * unlocked bootloader without that table crashes the userland on its first
+ * memcpy. Number of table entries pointing to Thumb code in internal flash:
+ *   (gdb) p 'Ion::Device::Userland::g_validTrampolineEntries'  (expect 15) */
+volatile uint32_t g_validTrampolineEntries = 0;
+
+static uint32_t countValidTrampolineEntries() {
+  const uint32_t* table = reinterpret_cast<const uint32_t*>(TrampolineOrigin);
+  uint32_t valid = 0;
+  for (int i = 0; i < NUMBER_OF_TRAMPOLINE_FUNCTIONS; i++) {
+    uint32_t f = table[i];
+    if ((f & 1) && f >= InternalFlashOrigin && f < InternalFlashOrigin + InternalFlashLength) {
+      valid++;
+    }
+  }
+  return valid;
+}
 
 bool kernelRunsFromSlotA() {
   return reinterpret_cast<uint32_t>(&k_kernelHeader) < SlotBOrigin;
@@ -70,11 +92,11 @@ void launch() {
     g_launchStatus = LaunchStatus::InvalidVector;
     Debug::panic();
   }
+  g_validTrampolineEntries = countValidTrampolineEntries();
   g_launchStatus = LaunchStatus::Launched;
 
-  /* TODO(port): configure the MPU before dropping privileges so that the
-   * userland cannot touch kernel RAM (KernelSRAMOrigin..SRAM end), the
-   * internal flash, or peripherals. See NumberOfMPUSectors in board.h. */
+  // Privilege separation: see mpu.h for the region map.
+  MPU::configureForUserland();
 
   asm volatile(
       "msr psp, %[psp]\n"

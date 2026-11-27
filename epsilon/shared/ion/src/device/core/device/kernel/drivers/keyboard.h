@@ -1,5 +1,6 @@
 #pragma once
 
+#include <config/port_board.h>
 #include <ion/keyboard.h>
 #include <stdint.h>
 
@@ -22,6 +23,13 @@ void setPollingEnabled(bool enabled);
 /* Immediate scan of the matrix, without debouncing and without touching the
  * queue. Callable with interrupts masked. */
 Ion::Keyboard::State scanRaw();
+
+/* Stop-mode wake-up: drive only the ON/OFF key's row (or use its dedicated
+ * pin) so that only ON/OFF changes a pin level. Gives back the pin to watch
+ * and whether pressing reads low. false if the keyboard is not configured.
+ * endOnOffWakeUp() releases the row again. */
+bool prepareOnOffWakeUp(Port::Board::Pin* pin, bool* activeLow);
+void endOnOffWakeUp();
 
 // SVC entry points (userland: privateScan / privatePopState return uint64_t)
 uint64_t scanSVC();

@@ -10,6 +10,7 @@ namespace LED {
 void init();
 void shutdown();
 void tick(uint32_t nowMs);  // SysTick: software PWM + blinking
+void freezeForStop();       // steady state the hardware holds without SysTick
 
 // SVC entry points (same signatures as the userland stubs)
 KDColor getColor();
