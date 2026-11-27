@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sanity-check a built Neon kernel ELF against the slot layout.
+"""Sanity-check a built Nion kernel ELF against the slot layout.
 
   check-kernel.py KERNEL_ELF [USERLAND_ELF]
 

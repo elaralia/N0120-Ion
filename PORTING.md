@@ -1,4 +1,4 @@
-# Porting Neon to the N0120 (STM32H725)
+# Porting Nion to the N0120 (STM32H725)
 
 This is the working guide for the port: what the calculator expects, what the
 kernel implements, and how to fill in the board-specific parts.
@@ -61,19 +61,32 @@ Tightly coupled memories, which the userland doesn't use:
 The TCM sizes assume the option bytes that give the 256 KiB AXI SRAM
 `board.h` describes (ITCM ≥ 64 KiB, DTCM 128 KiB fixed on the STM32H725).
 
-Assumptions to check against **your** bootloader. They follow from the
-public headers, but the bootloader source isn't public:
+The boot contract, **confirmed** against a real N0120 external-flash dump
+and the WireHax unlock (`github.com/NumCrack/Wirehax`):
 
-1. It jumps to `vector[1]` of the slot it boots, with the external flash
-   memory-mapped. *Check:* `make backup`, then look at the official kernel's
-   first 0x40 bytes (`od -A x -t x4 -N 64 backups/n0120-external-*.bin`).
-   They should show the same prefix/header/vector shape as
-   `epsilon/epsilon/output/release/n0120/kernel/kernel.A.bin`.
-2. It doesn't reject a kernel without a valid signature, which is what
-   "unlocked" should mean. If yours checks the security-level/length
-   words, fill them in `.signed_payload_prefix`.
-3. It leaves clocks running. The kernel assumes the clock tree the
-   bootloader set up; `make snapshot` records it.
+1. The bootloader boots the **kernel**: it reads the slot's vector table at
+   `slot + 0x20` (initial MSP at `+0x20`, reset handler at `+0x24`) and
+   jumps to the reset handler. It does **not** look at or validate the
+   userland — the userland's position in the slot is the kernel's business,
+   so Nion sets it (`drivers/userland.cpp`), and `make check` verifies the
+   kernel and userland agree. The 8-byte prefix + 24-byte `KernelHeader`
+   put the vector exactly at `+0x20`, matching WireHax's chainloader. No
+   `board.h` change is needed for the layout.
+2. An unlocked bootloader doesn't reject an unsigned kernel. The stock
+   bootloader runs an ED25519 check over the slot; WireHax replaces it with
+   a stub that always succeeds, and changes nothing about load addresses or
+   slot structure. Nion leaves the signed-payload prefix erased (`0xFF`).
+   WireHax works on firmware **≤ 26.3.0** (NumWorks patched it in 26.4.0).
+3. It leaves clocks running. The kernel keeps the clock tree the bootloader
+   set up; `make snapshot` records it. (The N0120 ships with 256 KiB AXI
+   SRAM and the external flash memory-mapped, as `board.h` assumes.)
+
+A dump of an official N0120 confirmed the slot layout `board.h` describes:
+slot A/B kernel headers (magic `0xDEC00DF0`) at `slot + 0x8`, userland
+headers (`0xDEC0EDFE`) further in, the trampoline table at `0x0807FC00` and
+pseudo-OTP at `0x0807FA00` in internal flash. The official builds set
+`EMBED_EXTRA_DATA=1` (a signed blob between kernel and userland); Nion
+builds with it off, which is fine because the bootloader never looks there.
 
 ## 3. The SVC ABI (userland → kernel)
 

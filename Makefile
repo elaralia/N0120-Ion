@@ -1,4 +1,4 @@
-# Neon: user port of the Epsilon 26 Ion kernel for the NumWorks N0120.
+# Nion: user port of the Epsilon 26 Ion kernel for the NumWorks N0120.
 # Thin wrapper around Epsilon's own build (epsilon/epsilon) + debug tooling.
 # Run `make help`.
 
@@ -21,7 +21,7 @@ USERLAND_ORIGIN_B := 0x90410000
         dfu-list dfu-dump-internal protection openocd gdb backup snapshot octospi-write regs reference clean
 
 help:
-	@echo "Neon — variables: SLOT=A|B (default A), DEBUG=0|1"
+	@echo "Nion — variables: SLOT=A|B (default A), DEBUG=0|1"
 	@echo
 	@echo "  make setup            install toolchain, OpenOCD, GDB + Python venv"
 	@echo "  make kernel           build kernel.A/B .elf .bin .dfu"
