@@ -8,6 +8,8 @@ __pycache__/
 # Build output (also ignored upstream)
 /epsilon/epsilon/output/
 /epsilon/epsilon/output-fakeboard/
+/epsilon/epsilon/output-fakeboard-spi/
+/epsilon/epsilon/output-qemu/
 /epsilon/scandium/output/
 /epsilon/poincare/output/
 

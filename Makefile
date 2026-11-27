@@ -17,7 +17,7 @@ SLOT_ORIGIN_B := 0x90400000
 USERLAND_ORIGIN_A := 0x90010000
 USERLAND_ORIGIN_B := 0x90410000
 
-.PHONY: help setup kernel kernel-fakeboard userland all check size flash-kernel flash-userland \
+.PHONY: help setup kernel kernel-fakeboard userland all check size test-qemu test-qemu-all flash-kernel flash-userland \
         dfu-list openocd gdb backup snapshot octospi-write regs reference clean
 
 help:
@@ -30,6 +30,7 @@ help:
 	@echo "  make check            sanity-check kernel layout (+ matching userland)"
 	@echo "  make size             section sizes of the kernel"
 	@echo "  make kernel-fakeboard size of a kernel with every driver enabled (never flash it)"
+	@echo "  make test-qemu        run the kernel core (SVC, circuit breaker, MPU, faults) in QEMU"
 	@echo
 	@echo "  make dfu-list         list calculators in DFU mode"
 	@echo "  make flash-kernel     write kernel.SLOT.dfu over USB DFU (bootloader)"
@@ -63,8 +64,23 @@ kernel: | $(PYTHON)
 # 64 KiB / its RAM. Separate output tree so it can never be flashed by mistake.
 kernel-fakeboard: | $(PYTHON)
 	+$(EPSILON_MAKE) OUTPUT_ROOT=output-fakeboard N0120_PORT_FAKE_BOARD=1 kernel.A.elf
-	arm-none-eabi-size -A -x $(EPSILON_DIR)/output-fakeboard/$(BUILD)/n0120/kernel/kernel.A.elf
-	-$(PYTHON) tools/n0120/check-kernel.py $(EPSILON_DIR)/output-fakeboard/$(BUILD)/n0120/kernel/kernel.A.elf
+	+$(EPSILON_MAKE) OUTPUT_ROOT=output-fakeboard-spi N0120_PORT_FAKE_BOARD=1 N0120_PORT_FAKE_DISPLAY_SPI=1 kernel.A.elf
+	@for v in output-fakeboard output-fakeboard-spi; do \
+	  echo "== $$v"; \
+	  arm-none-eabi-size -A -x $(EPSILON_DIR)/$$v/$(BUILD)/n0120/kernel/kernel.A.elf | grep -E '^\.(text|rodata|data|bss|itcm_text|dtcm_bss|fill) '; \
+	done
+	-@$(PYTHON) tools/n0120/check-kernel.py $(EPSILON_DIR)/output-fakeboard/$(BUILD)/n0120/kernel/kernel.A.elf | grep -E "FAKEBRD|fake"
+
+# Real kernel SVC/circuit-breaker/MPU/fault code on an emulated Cortex-M7.
+test-qemu:
+	$(MAKE) -C tools/n0120/qemu clean
+	$(MAKE) -C tools/n0120/qemu run
+
+test-qemu-all:
+	@for o in -O0 -O1 -O2 -O3 -Os; do \
+	  echo "== $$o"; \
+	  $(MAKE) -s -C tools/n0120/qemu clean && $(MAKE) -s -C tools/n0120/qemu OPT=$$o run | tail -1 || exit 1; \
+	done
 
 userland: | $(PYTHON)
 	+$(EPSILON_MAKE) $(USERLAND_GOALS)

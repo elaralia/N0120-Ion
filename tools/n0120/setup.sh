@@ -21,11 +21,11 @@ install_packages() {
         gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi \
         libstdc++-arm-none-eabi-newlib \
         imagemagick libpng-dev libfreetype6-dev libjpeg-dev \
-        openocd gdb-multiarch dfu-util libusb-1.0-0 gpiod
+        openocd gdb-multiarch dfu-util libusb-1.0-0 gpiod qemu-system-arm
       ;;
     darwin*)
       brew install make python3 imagemagick libpng freetype libusb \
-        open-ocd dfu-util
+        open-ocd dfu-util qemu
       brew install numworks/tap/arm-none-eabi-gcc
       echo "macOS ships GNU Make 3.81; use gmake or add \$(brew --prefix make)/libexec/gnubin to PATH."
       ;;

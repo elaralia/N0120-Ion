@@ -18,7 +18,8 @@ define n0120-help
   echo n0120-fault           decode the last fault recorded by the kernel\n
   echo n0120-svc-report      SVCs the userland called that are still stubs\n
   echo n0120-launch          why the userland was / was not started\n
-  echo n0120-status          clocks, flash writes, circuit breaker, events\n
+  echo n0120-status          clocks, flash, circuit breaker, events, launch, MPU\n
+  echo n0120-suspend         Stop-mode statistics\n
   echo n0120-userland-syms   load userland.A.elf symbols (slot A)\n
   echo n0120-regs            load STM32H725 register helpers (showRCC_CR, ...)\n
 end
@@ -150,11 +151,24 @@ define n0120-status
   echo --- events / stall detection\n
   p 'Ion::Device::Events::s_stalling'
   p 'Ion::Device::Events::s_waitingForEvent'
+  echo --- userland launch\n
+  p 'Ion::Device::Userland::g_launchStatus'
+  printf "bootloader trampoline entries valid: %u / 15 (userland memcpy & co. need them)\n", 'Ion::Device::Userland::g_validTrampolineEntries'
+  echo --- MPU (needs a live target)\n
+  printf "MPU_CTRL 0x%x (5 = enabled with default map for privileged code)\n", *(unsigned int*)0xE000ED94
 end
 document n0120-status
 Print the kernel's diagnostic globals: clock source and frequencies, the
 last external-flash operation result, circuit-breaker state and whether the
 userland is considered stalling.
+end
+
+define n0120-suspend
+  printf "Stop-mode periods %u, clock restore timeouts %u\n", 'Ion::Device::StopMode::g_stopCount', 'Ion::Device::StopMode::g_clockRestoreFailures'
+end
+document n0120-suspend
+Stop-mode statistics (only linked once the keyboard is configured: Stop
+mode needs the ON/OFF key as wake-up source).
 end
 
 define n0120-userland-syms

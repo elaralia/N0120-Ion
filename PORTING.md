@@ -87,8 +87,7 @@ is a `noinline` AAPCS function containing `svc #N`. The kernel side
 3. Calls `k_svcallTable[N]`, a function with **exactly** the same C++
    signature as the userland stub.
 4. Writes `r0`, `r1` and `s0` back to the frame, so the userland sees
-   32-bit, 64-bit and float returns. Struct returns go through a pointer in
-   `r0` (`SVC_RETURNING_STASH_ADDRESS_IN_R0`) and need nothing special.
+   32-bit, 64-bit and float returns.
 
 `drivers/svcall_table.cpp` lists all 60 rows with the handler **and the
 stub's C++ type**. A `static_assert` checks every handler against that
@@ -101,10 +100,25 @@ Pointers coming from the userland are validated (`drivers/userland_memory.h`):
 - **writable** means userland RAM (`0x24000000`, ~252 KiB);
 - **readable** also includes the memory-mapped external flash.
 
-Not done yet: configuring the MPU before dropping privileges
-(`drivers/userland.cpp`). Without it, unprivileged code can still poke
-peripheral registers directly. The userland's own USB stack relies on
-that.
+The MPU is configured before the kernel drops privileges
+(`drivers/mpu.h` has the region map). Unprivileged code can:
+- read and execute the external flash;
+- read and write userland RAM, with no execution;
+- read and execute the **internal flash**: the userland's `memcpy`,
+  `memset` and `str*` jump through the bootloader's trampoline table
+  (`shared/drivers/trampoline.cpp`);
+- read and write the OTG_HS registers, because its DFU stack drives USB.
+
+Kernel RAM, the TCMs and every other peripheral fault (MemManage, decoded
+by `n0120-fault`). Set `k_enabled = false` in `mpu.cpp` to bring a board up
+without protection.
+
+**Stub compilation matters.** The userland stubs' `asm` names no inputs,
+so if the compiler sees a stub body it may clone it for constant arguments,
+or drop stores to buffers it passes. Either way the SVC reads garbage.
+Upstream avoids this by compiling the stub files with `-fno-lto`
+(`epsilon.device.userland.mak`). Keep it that way if you add SVCs. The QEMU
+harness reproduced both failure modes before its stubs were split out.
 
 ## 4. What is implemented
 
@@ -114,30 +128,53 @@ board-dependent parts are **inert until configured** (next section).
 
 | Area | Files | How | Board data needed |
 |---|---|---|---|
-| Boot, faults | `boot/`, `debug.cpp`, `cortex.cpp` | own stack, `.data/.bss`, TCMs, VTOR, FPU, fault capture | none |
+| Boot, faults | `boot/`, `debug.cpp`, `cortex.cpp` | own stack, `.data/.bss`, TCMs, VTOR, FPU, fault capture; **crash screen** (fault kind, pc/lr, CFSR/HFSR, MMFAR/BFAR or the failed assertion), then reset after 10 s, or a breakpoint if a debugger is attached | none |
+| Memory protection | `mpu.cpp` | 7 MPU regions; also makes the FMC window Device memory and blocks speculative reads past the 8 MiB flash | none |
 | Clocks | `clocks.cpp` | frequencies from RCC; if the PLL runs from an unknown HSE, measured against HSI with LPTIM1 and the crystal rounded to 1 MHz | optional `Clocks::HSEFrequency` |
 | Timing | `timing.cpp` | SysTick 1 kHz `millis`; `msleep` = WFI; `usleep` = DWT cycle counter | none |
 | Keyboard | `keyboard.cpp` | 9×6 matrix polled every 5 ms from SysTick, 2-scan debounce, into upstream's `Keyboard::Queue` | row and column pins, polarity, optional dedicated ON/OFF pin |
 | Events | `events.cpp` + upstream `shared/events*.cpp` | upstream's event logic (repeat, shift/alpha, long press, layout tables) plus device hooks: USB/charge platform events, WFI waiting | none |
 | Stall & preemption | `events.cpp` | userland "stalling" after 500 ms without `getEvent`; Home / Back / ON/OFF / any key then load circuit-breaker checkpoints; spinner every 100 ms | none |
 | Circuit breaker | `circuit_breaker.cpp`, `circuit_breaker_as.S` | PendSV context switch: saves/restores r4–r11, s16–s31, PSP and a 256-byte stack snapshot per checkpoint (Home, Back, AnyKey) | none |
-| Display | `display.cpp`, `display_panel_dcs_fmc.cpp` | clipping, pointer checks, POST pattern, spinner; backend = MIPI DCS over 8080 on FMC (`2A/2B/2C/2E`, TE line) | **controller and bus** (see below), TE pin |
-| Backlight | `backlight.cpp` | GPIO on/off, or 1-wire pulse-count dimming (N0110's RT9365 scheme) | pin, mode, levels |
-| LED | `led.cpp` | RGB on 3 GPIOs, 16-level software PWM and blinking in SysTick; stock rules (lock for exam mode, NumWorks clearance only, plug/charge colours) | 3 pins, polarity |
+| Display | `display.cpp`, `display_panel_dcs.cpp`, `display_link.cpp` | SVC layer (clipping, pointer checks, POST pattern, spinner) → MIPI DCS panel layer (windows, RGB565/RGB666 read-back, optional init sequence, sleep) → link: **FMC 16-bit, FMC 8-bit, or 4-wire SPI** (reuses the bootloader's SPI setup when present) | bus + addresses or SPI pins, read format, TE pin |
+| Backlight | `backlight.cpp`, `pwm.cpp` | GPIO on/off, 1-wire pulse-count dimming (N0110's RT9365 scheme), or **timer PWM** | pin or timer channel, mode |
+| LED | `led.cpp`, `pwm.cpp` | RGB on 3 GPIOs (16-level software PWM) or **3 timer PWM channels**; blinking; stock rules (exam-mode lock, NumWorks clearance only, plug/charge colours) | pins or timer channels |
 | Battery | `battery.cpp` | ADC1/2 (16-bit, PCSEL, BOOST) or ADC3 (12-bit) single conversion, calibration, 8-sample average; 6-level charge with hysteresis | ADC instance + channel, divider ratio, charging pin |
 | USB | `usb.cpp` | OTG_HS + embedded FS PHY: USB33 detector, HSI48 + CRS, PA11/PA12 AF10, core reset, device mode, RX FIFO; plug = VBUS pin; DFU hooks | confirm VBUS pin (PA9 assumed) |
 | External flash | `external_flash.cpp` | erase (4K/32K/64K, 3- or 4-byte opcodes) and page program from ITCM, interrupts masked; mirrors the bootloader's SPI/QPI setup; refuses writes into the running image; restores XIP; invalidates caches | none (octal/DTR modes refused) |
-| Power | `power.cpp` | suspend: display sleep + backlight off, WFI until ON/OFF; standby: WKUP pin, PDDS, reset on wake | wake-up pin index |
+| Power | `power.cpp`, `stop_mode.cpp` | suspend: display sleep + backlight off, then **Stop mode** woken by the ON/OFF key or a USB plug change through EXTI, with oscillators, PLLs and voltage scaling restored from ITCM before any flash code runs (WFI fallback while the keyboard is unconfigured); standby: WKUP pin, reset on wake | wake-up pin index |
 | System | `system.cpp`, `authentication.cpp` | RNG (HSI48), reset cause (RCC_RSR), serial number (UID, upstream base64), FCC ID, PCB version, compilation flags, bootloader CRC32, clearance levels | FCC ID / PCB version constants |
+| Generic PWM | `pwm.cpp` | TIM1/2/3/4/5/8/12–17/23/24, 16/32-bit, CHxN outputs, H7 timer-clock rules | — |
 
-Known simplifications compared with stock (all marked `TODO(port)` in
-the source):
-- **Suspend** stays in Sleep mode (woken every millisecond by SysTick)
-  instead of Stop mode with an EXTI wake-up. That is less frugal.
-  `Clocks::save/restoreConfiguration` exists for the Stop-mode upgrade.
-- **The LED** uses software PWM on GPIOs, not timer PWM.
-- **The display backend** only speaks DCS over FMC.
-- **No MPU** is configured.
+Remaining simplifications:
+- **Time in Stop mode.** `millis()` doesn't advance while suspended,
+  because no timer runs. The userland only uses it for intervals, so the
+  pause is invisible.
+- **No DMA** for display transfers: pixels are CPU writes. That's fine for
+  bring-up; MDMA would be the speed-up.
+- **SPI read-back** assumes whole dummy bytes. Panels that insert a dummy
+  *bit* on 4-wire reads need an adjustment in `display_link.cpp`.
+- **The battery thresholds** are estimates.
+
+### Verified on an emulated Cortex-M7 (`make test-qemu`)
+
+`tools/n0120/qemu/` builds the **real** SVC entry, circuit breaker, MPU
+setup, fault capture and unimplemented-SVC handling. It builds them with
+the kernel's flags against a test `board.h` mapped onto QEMU's
+`mps2-an500`, then runs 22 tests from an unprivileged userland. The
+userland calls through stubs written with upstream's own `svcall.h`
+macros, and through upstream's real userland `circuit_breaker.cpp`. The
+tests cover:
+- int, 64-bit, float and mixed arguments, `KDRect`/`Keyboard::State` by
+  value, and returns;
+- r4–r11 and s16–s31 preserved;
+- unimplemented and out-of-range SVCs;
+- checkpoint set/load, deferral while locked, stale checkpoints, and a
+  load **from an interrupt in the middle of FP work**;
+- the MPU blocking kernel RAM, with the fault reported.
+
+All 22 pass at `-O0`…`-O3` and `-Os` (`make test-qemu-all`). The
+STM32-specific drivers can't be emulated; they need the calculator.
 
 ## 5. Filling in `config/port_board.h`
 
@@ -156,19 +193,25 @@ the official firmware running):
    `PUPDR=01`). That gives the pin sets, not which key is where. To map
    them: in OpenOCD, `mdw` the column ports' `IDR` while you hold one key.
    Pressing Home must light row 1 / column 0 (`keys.inc` order).
-2. **Display.** Find the bus first:
+2. **Display.** Find the bus first, then set `PanelBus`:
    - FMC: `FMC_BCR1` enabled, and pins in AF12. The address line in AF12
      that is not a data line is D/CX. For a 16-bit bus, `FMC_Ax` gives
      `DataAddress = 0x60000000 | 1 << (x + 1)`.
-   - SPI or another bus: a new backend is needed (`display_panel.h` is
-     the interface).
+   - SPI: an SPIx in master mode in the snapshot (`SPIx_CFG2.MASTER`),
+     and SCK/MOSI pins in its AF. D/CX and CS are plain GPIO outputs
+     toggling around the transfers. If the bootloader leaves the SPI
+     enabled, the kernel keeps its clock and mode.
+   - Anything else (e.g. LTDC RGB): add a link in `display_link.cpp`.
 
    Then identify the controller: send DCS `0x04` (RDDID) from OpenOCD,
    `mww` the command address and `mdh` the data address. Fill in
    `ReadFormat`, then check with the hardware-test app's LCD tests, which
    use `POSTPushMulticolor` and `pullRect`.
 3. **Backlight and LED.** Find the remaining GPIO outputs in the snapshot.
-   Toggle each candidate from OpenOCD (`mww` on `BSRR`) and watch.
+   Toggle each candidate from OpenOCD (`mww` on `BSRR`) and watch. A pin
+   in alternate-function mode whose `AFRL/AFRH` value matches a timer
+   (AF1/2/3...) is PWM-driven: use `Mode::PWM` / `Drive::TimerPWM`, with
+   the timer and channel from the datasheet's AF table.
 4. **Battery.** An analog pin (`MODER=11`) and the official firmware's
    `ADCx_SQR1` / `PCSEL` give instance and channel. Measure the battery
    with a multimeter, compare with `n0120-status` / `voltage()`, and
@@ -178,9 +221,11 @@ the official firmware running):
 6. **Power.** Which `WKUPn` pin is ON/OFF: PA0, PA2, PC13 or PC1 on this
    package.
 
-Then run `make kernel-fakeboard` occasionally. It builds with every flag on
+Then run `make kernel-fakeboard` occasionally (it builds an FMC and an
+SPI display variant). It builds with every flag on
 and invented pins, only to confirm the kernel still fits. Today that is
-~14 KiB of 64 KiB, ~0.55 KiB of the kernel's AXI RAM, 1.7 KiB of DTCM.
+~24 KiB of 64 KiB (font for the crash screen included), ~0.9 KiB of
+the kernel's AXI RAM, ~2 KiB of DTCM.
 It cannot be flashed by mistake: it builds into `output-fakeboard/`, and
 `make check` refuses its `FAKEBRD` header.
 
@@ -202,6 +247,11 @@ It cannot be flashed by mistake: it builds into `output-fakeboard/`, and
   have a strong definition in an assembly file. That crashes the IPA ICF
   pass (see the comment in `debug.cpp`).
 * **Hardware breakpoints only.** Code executes from external flash.
+* **Bootloader trampoline.** The userland needs the bootloader's
+  function table at `TrampolineOrigin` (`0x0807FE00`).
+  `n0120-status` reports how many of its 15 entries look valid. If your
+  unlocked bootloader doesn't provide it, the userland faults on its first
+  `memcpy`.
 * **Version lock.** The kernel refuses a userland whose expected version
   differs (`n0120-launch` shows `VersionMismatch`). Build both from this
   tree.
@@ -222,7 +272,7 @@ make gdb SLOT=B                                          # terminal 2
 (gdb) n0120-reset-kernel        # stops at start() after the bootloader
 (gdb) hbreak Ion::Device::Userland::launch
 (gdb) continue
-(gdb) n0120-status              # clock source/frequency, flash, circuit breaker
+(gdb) n0120-status              # clocks, flash, circuit breaker, trampoline, MPU
 (gdb) n0120-launch              # Launched / InvalidHeader / VersionMismatch …
 (gdb) n0120-userland-syms       # optional: userland symbols too
 (gdb) continue
