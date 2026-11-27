@@ -13,7 +13,7 @@ Imported unmodified from <https://github.com/numworks/epsilon>, branch
 
 These files are **not** licensed under this repository's GPLv3. The only
 upstream file changed is `epsilon/shared/ion/epsilon.device.mak`, which gains a
-four-line include hook (marked "N0120-Ion").
+four-line include hook (marked "Neon").
 
 Third-party components shipped inside Epsilon keep their own licenses (e.g.
 `epsilon/tools/device/registers/cmsis_svd/LICENSE-APACHE`, SDL, MicroPython).

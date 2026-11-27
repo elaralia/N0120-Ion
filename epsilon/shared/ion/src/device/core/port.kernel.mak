@@ -1,4 +1,4 @@
-# N0120-Ion — user port of the Ion kernel
+# Neon — user port of the Ion kernel
 #
 # Included from shared/ion/epsilon.device.mak right after the upstream
 # epsilon.device.kernel.mak. Upstream's list names NumWorks' closed-source
@@ -8,7 +8,7 @@
 # Suffixes such as ":+A" or ":-kernelassert" are haussmann flavor filters.
 
 ifneq ($(PLATFORM),n0120)
-$(error The N0120-Ion kernel port only supports PLATFORM=n0120 (got $(PLATFORM)))
+$(error The Neon kernel port only supports PLATFORM=n0120 (got $(PLATFORM)))
 endif
 
 _ion_port_kernel := device/core/device/kernel

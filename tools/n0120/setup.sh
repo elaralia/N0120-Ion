@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install what N0120-Ion needs to build the kernel/userland and to debug over
+# Install what Neon needs to build the kernel/userland and to debug over
 # SWD. Debian/Ubuntu/Raspberry Pi OS (apt) and macOS (Homebrew).
 #
 #   tools/n0120/setup.sh             toolchain + OpenOCD + GDB + Python venv

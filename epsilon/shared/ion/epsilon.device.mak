@@ -12,9 +12,9 @@ endif
 
 -include $(patsubst %,$(PATH_ion)/epsilon.device.%.mak,$(_ion_firmware_components))
 
-# N0120-Ion user port hook: the public Epsilon tree does not ship
+# Neon user port hook: the public Epsilon tree does not ship
 # src/device/core. When the port is present it replaces the kernel source list
-# above with its own. See PORTING.md at the root of N0120-Ion.
+# above with its own. See PORTING.md at the repository root.
 -include $(PATH_ion)/src/device/core/port.kernel.mak
 
 # USB sources - begin

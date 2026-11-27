@@ -1,15 +1,20 @@
-# N0120-Ion
+# Neon
 
-A user port of the **Ion kernel** for the **NumWorks N0120** (STM32H725), built
-against **Epsilon 26**. It targets a calculator whose bootloader is unlocked
-(it runs kernels NumWorks didn't sign), debugged over SWD with a **Raspberry Pi**.
+**Neon** is an open kernel for the **NumWorks N0120** (STM32H725), built against
+**Epsilon 26**. It targets a calculator whose bootloader is unlocked (it runs
+kernels NumWorks didn't sign), debugged over SWD with a **Raspberry Pi**.
 
-Epsilon 26's public tree has the Ion *userland* but not
-`shared/ion/src/device/core/`, which holds the kernel, bootloader and privileged
-drivers. That code is not published, so the upstream `kernel` goal cannot be
-built. This repository fills that directory with a kernel written from scratch.
-It plugs into Epsilon's own build and implements the same userland↔kernel SVC
-ABI, so the stock Epsilon 26 userland runs on top of it.
+Neon is not NumWorks' Ion kernel — it is a clean reimplementation of the
+kernel-side half of Ion. Epsilon 26's public tree ships the Ion *userland* but
+not `shared/ion/src/device/core/`, which holds the real kernel, bootloader and
+privileged drivers. That code is unpublished, so the upstream `kernel` goal
+cannot be built. Neon fills that directory with a kernel written from scratch
+that implements the same userland↔kernel SVC interface, so the stock Epsilon 26
+userland runs on top of it unmodified. Because Epsilon's build expects these
+files under `shared/ion/...` and in the `Ion::` C++ namespace, Neon keeps both;
+the name "Neon" is the project, not the code's namespaces.
+
+> The git repository and branch are still named `N0120-Ion`.
 
 ## Status
 

@@ -1,4 +1,4 @@
-# Porting the Ion kernel to the N0120
+# Porting Neon to the N0120 (STM32H725)
 
 This is the working guide for the port: what the calculator expects, what the
 kernel implements, and how to fill in the board-specific parts.
@@ -248,10 +248,10 @@ It cannot be flashed by mistake: it builds into `output-fakeboard/`, and
   pass (see the comment in `debug.cpp`).
 * **Hardware breakpoints only.** Code executes from external flash.
 * **Bootloader trampoline.** The userland needs the bootloader's
-  function table at `TrampolineOrigin` (`0x0807FE00`).
-  `n0120-status` reports how many of its 15 entries look valid. If your
-  unlocked bootloader doesn't provide it, the userland faults on its first
-  `memcpy`.
+  function table at `TrampolineOrigin` (`0x0807FC00`; pseudo-OTP is the
+  512 bytes just below it at `0x0807FA00`). `n0120-status` reports how many
+  of its 15 entries look valid. If your unlocked bootloader doesn't provide
+  it, the userland faults on its first `memcpy`.
 * **Version lock.** The kernel refuses a userland whose expected version
   differs (`n0120-launch` shows `VersionMismatch`). Build both from this
   tree.

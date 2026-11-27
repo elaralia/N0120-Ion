@@ -227,7 +227,7 @@ extern "C" [[noreturn]] void test_reset() {
 
   g_breakOnUnimplementedSVC = false;  // QEMU has no debugger to break into
   CircuitBreaker::init();
-  Semihosting::write("N0120-Ion QEMU kernel harness (mps2-an500, Cortex-M7)\n");
+  Semihosting::write("Neon QEMU kernel harness (mps2-an500, Cortex-M7)\n");
 
   MPU::configureForUserland();
   uint32_t psp = reinterpret_cast<uint32_t>(&_process_stack_start);

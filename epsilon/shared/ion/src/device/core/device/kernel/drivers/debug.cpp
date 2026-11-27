@@ -71,7 +71,7 @@ static void reportAndReset() {
   auto line = [&]() { return lines[n]; };
   auto lineEnd = [&]() { return lines[n] + k_lineLength; };
 
-  appendString(line(), lineEnd(), "N0120-Ion kernel panic");
+  appendString(line(), lineEnd(), "Neon kernel panic");
   n++;
   appendString(line(), lineEnd(), kindName(f.kind));
   n++;

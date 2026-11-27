@@ -1,4 +1,4 @@
-# N0120-Ion kernel port (`shared/ion/src/device/core`)
+# Neon kernel port (`shared/ion/src/device/core`)
 
 NumWorks does not publish this directory. Here it holds a from-scratch Ion
 kernel for the N0120 (STM32H725). It is included from

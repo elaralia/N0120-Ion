@@ -1,4 +1,4 @@
-# QEMU harness for the N0120-Ion kernel's board-independent core.
+# QEMU harness for the Neon kernel's board-independent core.
 #   make -C tools/n0120/qemu run     (or `make test-qemu` at the root)
 # Builds the REAL kernel sources listed in KERNEL_SOURCES with the same
 # compiler flags as the kernel goal, against include/config/board.h (QEMU

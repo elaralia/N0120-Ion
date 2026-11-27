@@ -1,4 +1,4 @@
-# GDB helpers for the N0120-Ion kernel port.
+# GDB helpers for the Neon kernel port.
 # Loaded by tools/n0120/gdb.sh; can also be sourced by hand:
 #   (gdb) source tools/n0120/gdb/n0120-kernel.gdb
 
